@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 
+from services.scoring import compute_score_breakdown, build_score_reason
+
 DF = None
 MODEL = None
 AVG_IRRADIANCE = None
@@ -44,6 +46,18 @@ def get_nearest_data(lat, lon):
     return DF.loc[idx]
 
 
+def get_nearest_index(lat, lon):
+    """
+    Return the index of the dataset row closest to the given coordinates.
+
+    This is used by analytics services (e.g. seasonal profiles) that need a
+    stable key into pre‑computed caches instead of just the raw row values.
+    """
+    global DF
+    distances = np.sqrt((DF['latitude'] - lat) ** 2 + (DF['longitude'] - lon) ** 2)
+    return int(distances.idxmin())
+
+
 def predict(lat, lon):
     global MODEL, DF
     row = get_nearest_data(lat, lon)
@@ -60,11 +74,39 @@ def predict(lat, lon):
     A = np.pi * (50 / 2) ** 2
     annual_wind = 0.5 * 1.225 * A * (wind ** 3) * 0.4 * 24 * 365 / 1000
     annual_solar = irr * 1000 * 0.18 * 365
+
+    solar_score_clamped = round(min(100, max(0, solar_score)), 1)
+    wind_score_clamped = round(min(100, max(0, wind_score)), 1)
+    hybrid_score_clamped = round(min(100, max(0, hybrid_score)), 1)
+
+    breakdown = compute_score_breakdown(
+        irradiance=float(irr),
+        wind_speed=float(wind),
+        stability=float(stab),
+        temperature=float(temp),
+        humidity=float(hum),
+        avg_irradiance=float(AVG_IRRADIANCE),
+        avg_wind_speed=float(AVG_WIND),
+        std_irradiance=float(STD_IRRADIANCE),
+        std_wind_speed=float(STD_WIND),
+    )
+
+    score_reason = build_score_reason(
+        recommendation=str(recommendation),
+        irradiance=float(irr),
+        wind_speed=float(wind),
+        stability=float(stab),
+        temperature=float(temp),
+        humidity=float(hum),
+    )
+
     return {
-        'solar_score': round(min(100, max(0, solar_score)), 1),
-        'wind_score': round(min(100, max(0, wind_score)), 1),
-        'hybrid_score': round(min(100, max(0, hybrid_score)), 1),
-        'annual_solar_kwh': round(annual_solar, 1),
-        'annual_wind_kwh': round(annual_wind, 1),
-        'recommendation': recommendation
+        'solar_score': solar_score_clamped,
+        'wind_score': wind_score_clamped,
+        'hybrid_score': hybrid_score_clamped,
+        'annual_solar_kwh': round(float(annual_solar), 1),
+        'annual_wind_kwh': round(float(annual_wind), 1),
+        'recommendation': recommendation,
+        'score_breakdown': breakdown,
+        'score_reason': score_reason,
     }
